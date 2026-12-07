@@ -1,7 +1,7 @@
 package dev.codexpad
 
 import dev.codexpad.network.CodexPadApi
-import dev.codexpad.network.UploadText
+import dev.codexpad.network.UploadFile
 import dev.codexpad.model.TransferPolicy
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -22,7 +22,7 @@ class PythonContractTest {
         val message = prefix + "😀".repeat(12000 - TransferPolicy.messageLength(prefix) - 2) + "\n "
         for (multipart in listOf(false, true)) {
             val thread = api.createThread(workspace.id)
-            val files = if (multipart) listOf(UploadText("seite.html", "text/html", "<p>Grüße</p>".toByteArray())) else emptyList()
+            val files = if (multipart) listOf(UploadFile("seite.html", "text/html", "<p>Grüße</p>".toByteArray())) else emptyList()
             val turn = api.startTurn(thread.id, message, null, null, emptyList(), files)
             assertEquals(message, turn.items.first().text)
             assertEquals(message, api.history(thread.id).turns.single().items.first().text)
@@ -33,7 +33,7 @@ class PythonContractTest {
             val content = " \n<!doctype html>\n<p>Grüße 👋</p>\n "
             val thread = api.createThread(workspace.id)
             val turn = api.startTurn(thread.id, "", null, null, emptyList(),
-                listOf(UploadText(name, "text/html", content.toByteArray())))
+                listOf(UploadFile(name, "text/html", content.toByteArray())))
             assertEquals("Dateianhang: $name\n-----\n$content\n-----", turn.items.first().text)
             api.interruptTurn(thread.id, turn.id)
         }

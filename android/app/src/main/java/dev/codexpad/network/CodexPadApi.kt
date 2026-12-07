@@ -21,7 +21,7 @@ import kotlin.coroutines.resumeWithException
 class ApiException(val status: Int, message: String, val code: String? = null) : IOException(message)
 data class WorkspaceInspection(val files: Int, val directories: Int, val threads: Int, val inspection: String)
 data class UploadImage(val name: String, val mimeType: String, val bytes: ByteArray)
-data class UploadText(val name: String, val mimeType: String, val bytes: ByteArray)
+data class UploadFile(val name: String, val mimeType: String, val bytes: ByteArray)
 
 interface CodexPadService {
     suspend fun rateLimits(): WeeklyLimit = WeeklyLimit()
@@ -117,7 +117,7 @@ class CodexPadApi(
         startTurn(threadId, message, model, effort, emptyList(), emptyList())
 
     suspend fun startTurn(threadId: String, message: String, model: String?, effort: String?,
-        images: List<UploadImage>, files: List<UploadText> = emptyList()): Turn {
+        images: List<UploadImage>, files: List<UploadFile> = emptyList()): Turn {
         require(TransferPolicy.messageLength(message) <= TransferPolicy.MAX_MESSAGE) { TransferPolicy.MESSAGE_LIMIT_ERROR }
         val turnRequest = if (images.isEmpty() && files.isEmpty()) request("threads", threadId, "turns",
             body = JSONObject().put("message", message).apply {
@@ -132,6 +132,8 @@ class CodexPadApi(
                     files.forEach { file -> addFormDataPart("file", file.name,
                         file.bytes.toRequestBody(file.mimeType.toMediaType())) }
                 }.build()
+            if (body.contentLength() > TransferPolicy.MAX_BODY)
+                throw ApiException(413, "Nachricht mit Anhängen überschreitet 21 MiB.")
             request("threads", threadId, "turns").newBuilder().post(body).build()
         }
         return Wire.turn(json(turnRequest).getJSONObject("turn"))

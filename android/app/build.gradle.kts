@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = providers.gradleProperty("codexpad.testRunner").orElse("dev.codexpad.KeystoreTestRunner").get()
-        versionCode = 3
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.3.0"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
     }
     buildFeatures { compose = true; buildConfig = true }

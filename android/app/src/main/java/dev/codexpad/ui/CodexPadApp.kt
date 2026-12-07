@@ -320,8 +320,9 @@ private fun ColumnScope.ThreadDetail(vm: PadViewModel, session: ThreadSession) {
                 vm.addAttachments(uris)
             }
             vm.attachmentError?.let { ErrorText(it) }
-            if (vm.images.isNotEmpty() || vm.textFiles.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.images.isNotEmpty() || vm.pendingFiles.isNotEmpty()) {
+                FlowRow(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     vm.images.forEach { image ->
                         Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
                             Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -333,12 +334,12 @@ private fun ColumnScope.ThreadDetail(vm: PadViewModel, session: ThreadSession) {
                             }
                         }
                     }
-                    vm.textFiles.forEach { file ->
+                    vm.pendingFiles.forEach { file ->
                         Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
                             Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(file.name, modifier = Modifier.widthIn(max = 200.dp).padding(start = 8.dp), style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                IconButton(onClick = { vm.removeText(file.uri) }, enabled = !vm.sending,
+                                IconButton(onClick = { vm.removeFile(file.uri) }, enabled = !vm.sending,
                                     modifier = Modifier.semantics { contentDescription = "${file.name} entfernen" }) { Text("×") }
                             }
                         }
@@ -347,7 +348,7 @@ private fun ColumnScope.ThreadDetail(vm: PadViewModel, session: ThreadSession) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { picker.launch(TransferPolicy.pickerMimeTypes) },
-                    enabled = !vm.sending && !vm.uncertain && (vm.images.size < 4 || vm.textFiles.size < 2),
+                    enabled = !vm.sending && !vm.uncertain,
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     modifier = Modifier.size(52.dp).semantics { contentDescription = "Datei anhängen" }) {
                     Text("+", style = MaterialTheme.typography.titleLarge)
@@ -362,7 +363,7 @@ private fun ColumnScope.ThreadDetail(vm: PadViewModel, session: ThreadSession) {
                         else "$count / ${TransferPolicy.MAX_MESSAGE} Zeichen") }) else null)
                 Button(onClick = vm::send, modifier = Modifier.heightIn(min = 52.dp),
                     enabled = state.connected && (!state.timeline.busy || state.canMessageDuringInput) && state.compaction?.pending != true && state.interruptTurnId == null && !vm.sending && !vm.uncertain &&
-                        (vm.draft.isNotBlank() || vm.images.isNotEmpty() || vm.textFiles.isNotEmpty()) && count <= TransferPolicy.MAX_MESSAGE) {
+                        (vm.draft.isNotBlank() || vm.images.isNotEmpty() || vm.pendingFiles.isNotEmpty()) && count <= TransferPolicy.MAX_MESSAGE) {
                     Text(if (vm.sending) "Wird gesendet …" else if (state.timeline.busy && !state.canMessageDuringInput) "Codex arbeitet …" else "Senden")
                 }
             }
@@ -398,8 +399,14 @@ internal fun MessageCard(message: Message, live: Boolean, turnTerminal: Boolean 
                 else MaterialTheme.colorScheme.surfaceContainerLow,
             shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(if (user) 0.88f else 1f)) {
             Column(Modifier.padding(if (agent || user) 22.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (user) "Du" else if (agent) "Codex" else if (message.isCompaction) "Kontextkomprimierung" else "System",
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (user) "Du" else if (agent) "Codex" else if (message.isCompaction) "Kontextkomprimierung" else "System",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (agent && message.text.isNotBlank() && (turnTerminal || message.completedEvent)) {
+                        Spacer(Modifier.weight(1f))
+                        CopyAnswer(message.text)
+                    }
+                }
                 if (live && agent) Text("Schreibt … · Live-Ausschnitt",
                     style = MaterialTheme.typography.labelSmall)
                 if (message.text.isNotBlank()) SelectionContainer { Text(message.text, style = MaterialTheme.typography.bodyLarge) }
@@ -408,6 +415,27 @@ internal fun MessageCard(message: Message, live: Boolean, turnTerminal: Boolean 
             }
         }
     }
+}
+
+@Composable
+private fun CopyAnswer(text: String) {
+    val context = LocalContext.current
+    var feedback by remember(text) { mutableStateOf<String?>(null) }
+    LaunchedEffect(feedback) {
+        if (feedback != null) {
+            delay(1800)
+            feedback = null
+        }
+    }
+    TextButton(onClick = {
+        feedback = try {
+            val clipboard = checkNotNull(context.getSystemService(android.content.ClipboardManager::class.java))
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Codex", text))
+            "✓ Kopiert"
+        } catch (_: RuntimeException) {
+            "Kopieren fehlgeschlagen"
+        }
+    }) { Text(feedback ?: "Kopieren") }
 }
 
 @Composable

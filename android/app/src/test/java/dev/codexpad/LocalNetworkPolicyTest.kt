@@ -44,7 +44,7 @@ class LocalNetworkPolicyTest {
             val operations: List<suspend () -> Any?> = listOf(
                 { api.health() }, { api.workspaces() }, { api.models() }, { api.rateLimits() },
                 { api.history("t") }, { api.startTurn("t", "test") },
-                { api.startTurn("t", "test", null, null, emptyList(), listOf(UploadText("test.txt", "text/plain", byteArrayOf(1)))) },
+                { api.startTurn("t", "test", null, null, emptyList(), listOf(UploadFile("test.txt", "text/plain", byteArrayOf(1)))) },
                 { api.events("t").first() },
                 { api.downloadArtifact("t", dev.codexpad.model.Artifact("a", "test.txt", "text/plain", 1), target) },
             )

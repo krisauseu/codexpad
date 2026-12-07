@@ -40,7 +40,7 @@ class ApiTest {
                 .setBody("""{"turn":{"id":"u","status":"inProgress","items":[]}}"""))
             api.startTurn("t", "Frage", null, null,
                 listOf(UploadImage("screen.png", "image/png", byteArrayOf(1, 2, 3))),
-                listOf(UploadText("note.md", "text/markdown", "Inhalt".toByteArray())))
+                listOf(UploadFile("note.md", "text/markdown", "Inhalt".toByteArray())))
             val request = server.takeRequest()
             assertEquals("Bearer $token", request.getHeader("Authorization"))
             assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data;"))

@@ -153,7 +153,7 @@ Overrides gehen ausschließlich an `turn/start`, nie an Resume oder Settings-RPC
 Der App Server entscheidet weiterhin über tatsächliche Verfügbarkeit und Anwendung;
 Thread-/History-Readback ist autoritativ. Usage bleibt beim vorhandenen SSE-Vertrag.
 
-## Bild- und Textdateien an Turns
+## Bilder, Textdateien und ZIP-Archive an Turns
 
 Normale Nachrichten sind auf **12.000 Unicode-Zeichen** begrenzt, bei JSON und
 Multipart gleichermaßen. Überlange Nachrichten liefern HTTP 400 mit
@@ -163,8 +163,8 @@ Andere JSON-Endpunkte und Antworten auf Rückfragen behalten ihre bisherigen Gre
 
 Reine Textnachrichten verwenden weiter JSON. Für Anhänge akzeptiert derselbe
 authentifizierte `POST /threads/{id}/turns` `multipart/form-data` mit `message`,
-optional `model`/`effort`, bis zu vier Teilen namens `image` und zwei Teilen namens
-`file`. Bilder: PNG, JPEG oder WebP, höchstens 5 MiB je Bild; Signatur und MIME
+optional `model`/`effort`, bis zu vier Teilen namens `image` und Teilen namens
+`file` ohne feste Anzahl. Bilder: PNG, JPEG oder WebP, höchstens 5 MiB je Bild; Signatur und MIME
 müssen zusammenpassen. Der gesamte HTTP-Body ist auf 21 MiB begrenzt; Caddy lässt
 23 MB bis zu dieser Serverprüfung durch. Keine Clientpfade werden verwendet.
 
@@ -176,10 +176,18 @@ bleiben erhalten, weil Codex die Pfade im Verlauf referenziert; ein verlaufsbewu
 Löschmechanismus und dauerhafte Bildvorschauen sind noch nicht implementiert.
 
 `.txt`, `.md`, `.html` und `.htm` werden mit MIME `text/plain`, `text/markdown`
-oder `text/html` und maximal 64 KiB pro Datei angenommen. Sie müssen gültiges UTF-8 ohne NUL-Zeichen enthalten.
+oder `text/html` und maximal 64 KiB pro Datei sowie 128 KiB zusammen angenommen. Sie müssen gültiges UTF-8 ohne NUL-Zeichen enthalten.
 Der Server liest sie direkt und gibt Dateiname und Inhalt als gekennzeichnete
-`text`-Inputs an denselben Turn weiter. Andere Dateitypen bleiben abgewiesen.
+`text`-Inputs an denselben Turn weiter.
 HTML wird ausschließlich als Text übertragen, ohne Ausführung oder Vorschau.
+
+ZIP-Archive (`.zip`, `application/zip` oder `application/x-zip-compressed`) dürfen
+jeweils bis zu 20 MiB groß sein. Der Adapter prüft Signatur und ZIP-Verzeichnis
+und speichert die unveränderten Bytes unter zufälligem Namen mit Modus 0600 in
+`CODEXPAD_UPLOAD_ROOT`. Codex erhält Dateinamen und lokalen Pfad als Text.
+Der Adapter entpackt keine Einträge und prüft deren Inhalt nicht. Wie Bilder
+bleiben Archive für spätere Verweise im Chat erhalten. Die Freigabe betrifft
+nur Uploads. Für Ergebnisdateien gilt weiterhin die separate Typenliste.
 
 ## Ergebnisdateien (v1)
 

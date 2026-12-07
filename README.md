@@ -78,8 +78,10 @@ und Token schützen den Steuerungszugang separat.
 
 ## Aktueller Stand
 
-Aktuelle Version: [CodexPad v0.2.0](https://github.com/krisauseu/codexpad/releases/tag/v0.2.0),
-mit installierbarer `CodexPad-0.2.0.apk` als Release-Asset.
+[CodexPad v0.3.0](https://github.com/krisauseu/codexpad/releases/tag/v0.3.0) ist als
+[installierbare APK](https://github.com/krisauseu/codexpad/releases/download/v0.3.0/CodexPad-0.3.0.apk)
+verfügbar. ZIP-Anhänge und mehr als zwei Textdateien pro Nachricht erfordern
+auch den Serveradapter dieser Version.
 
 Der Kernworkflow ist auf dem Linux-VPS über HTTPS und auf dem Raspberry Pi
 über direktes privates LAN mit echtem Android-Tablet bestätigt.
@@ -96,7 +98,8 @@ Der native Kotlin-/Jetpack-Compose-Client unterstützt unter anderem:
 - Anzeige der Kontextnutzung
 - Darstellung von Agent- und Tool-Aktivitäten
 - Command-, MCP-, Dynamic-Tool- und File-Change-Karten
-- Bild- und Dateianhänge an neue Nachrichten
+- Bilder, Textdateien und ZIP-Archive als Anhänge
+- vollständige Codex-Antworten mit einem Tipp kopieren
 - Ergebnisdateien wie PDF, Bilder, Text und Markdown
 - authentifiziertes Öffnen und Herunterladen erzeugter Artefakte
 - sichere Speicherung der Server-Zugangsdaten über Android Keystore

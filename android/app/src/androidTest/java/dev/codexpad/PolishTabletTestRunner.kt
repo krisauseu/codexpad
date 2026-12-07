@@ -69,7 +69,7 @@ class PolishTabletTestRunner : Instrumentation() {
                 awaitText("polish-preview.png", true)
                 screenshot("composer-attachments")
                 clickDescription("polish-preview.png entfernen")
-                awaitCondition { vm.images.isEmpty() && vm.textFiles.size == 1 }
+                awaitCondition { vm.images.isEmpty() && vm.pendingFiles.size == 1 }
                 runOnMainSync { vm.addAttachments(listOf(uris.first())) }
                 setField("Nachricht an Codex", "UI-Polish-Tablet-Test: Lies nur den angehängten Text und das angehängte Bild, keine Projektdateien. Frage mich ZUERST mit request_user_input nach dem Namen einer Ergebnis-Textdatei. Biete genau polish-alpha.txt und polish-beta.txt an, erlaube eigene Antwort, und warte auf meine Antwort. Schreibe danach in die gewählte Ergebnisdatei exakt den Inhalt des Textanhangs. Bestätige im Chat UPLOAD-POLISH-OK und die Farbe des Bildes. Keine weiteren Änderungen.")
                 click("Senden", true)

@@ -3,7 +3,7 @@ package dev.codexpad
 import dev.codexpad.model.TransferPolicy
 import dev.codexpad.model.Artifact
 import dev.codexpad.network.CodexPadApi
-import dev.codexpad.network.UploadText
+import dev.codexpad.network.UploadFile
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -21,7 +21,7 @@ class TransferTest {
                 val message = prefix + "😀".repeat(length - TransferPolicy.messageLength(prefix) - 2) + "\n "
                 assertEquals(length, TransferPolicy.messageLength(message))
                 for (multipart in listOf(false, true)) {
-                    val files = if (multipart) listOf(UploadText("seite.htm", "text/html", "<p>Grüße</p>".toByteArray())) else emptyList()
+                    val files = if (multipart) listOf(UploadFile("seite.htm", "text/html", "<p>Grüße</p>".toByteArray())) else emptyList()
                     if (length > 12000) {
                         val before = server.requestCount
                         try { api.startTurn("t", message, null, null, emptyList(), files); fail("Expected rejection") }
@@ -46,6 +46,16 @@ class TransferTest {
         }
     }
 
+    @Test fun zipPickerChecksExtensionAndMime() {
+        for (type in listOf("application/zip", "application/x-zip-compressed")) {
+            assertTrue(type in TransferPolicy.pickerMimeTypes)
+            assertTrue(TransferPolicy.acceptsZip("Projekt.ZIP", type))
+            assertFalse(TransferPolicy.acceptsZip("Projekt.zip.exe", type))
+        }
+        assertFalse(TransferPolicy.acceptsZip("Projekt.zip", "text/plain"))
+        assertFalse(TransferPolicy.acceptsText("Projekt.zip", "text/plain"))
+    }
+
     @Test fun pickerAndValidationKeepExplicitTextAllowlist() {
         assertTrue("text/html" in TransferPolicy.pickerMimeTypes)
         for ((suffix, mime) in TransferPolicy.textTypes) {
@@ -68,7 +78,7 @@ class TransferTest {
             val content = "<!doctype html>\r\n<p>Grüße 👋</p>\n<script>alert(1)</script>\n"
             for (name in listOf("seite.html", "seite.htm")) {
                 server.enqueue(MockResponse().setResponseCode(202).setBody("""{"turn":{"id":"u","status":"inProgress","items":[]}}"""))
-                api.startTurn("t", "", null, null, emptyList(), listOf(UploadText(name, "text/html", content.toByteArray())))
+                api.startTurn("t", "", null, null, emptyList(), listOf(UploadFile(name, "text/html", content.toByteArray())))
                 val upload = server.takeRequest().body.readUtf8()
                 assertTrue(upload.contains("filename=\"$name\""))
                 assertTrue(upload.contains(content))

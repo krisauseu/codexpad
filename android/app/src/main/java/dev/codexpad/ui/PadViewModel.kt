@@ -19,7 +19,7 @@ import dev.codexpad.network.LocalNetworkPolicy
 import dev.codexpad.network.LOCAL_NETWORK_PERMISSION
 import dev.codexpad.network.CodexPadApi
 import dev.codexpad.network.UploadImage
-import dev.codexpad.network.UploadText
+import dev.codexpad.network.UploadFile
 import dev.codexpad.network.ApiException
 import dev.codexpad.network.connectionError
 import dev.codexpad.network.WorkspaceInspection
@@ -38,7 +38,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 data class PendingImage(val uri: Uri, val name: String, val mimeType: String)
-data class PendingText(val uri: Uri, val name: String, val mimeType: String)
+data class PendingFile(val uri: Uri, val name: String, val mimeType: String)
 
 class PadViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     private val store = SettingsStore(application)
@@ -211,7 +211,7 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
         private set
     var images by mutableStateOf(emptyList<PendingImage>())
         private set
-    var textFiles by mutableStateOf(emptyList<PendingText>())
+    var pendingFiles by mutableStateOf(emptyList<PendingFile>())
         private set
     var attachmentError by mutableStateOf<String?>(null)
         private set
@@ -297,14 +297,14 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
         saved["threadId"] = id
         session = newSession(id)
         draft = saved.get<String>("draft:$id").orEmpty()
-        images = emptyList(); textFiles = emptyList(); attachmentError = null
+        images = emptyList(); pendingFiles = emptyList(); attachmentError = null
         uncertain = saved["uncertain:$id"] ?: false
         sendError = null
     }
 
     fun back() {
         if (threadId != null) {
-            images = emptyList(); textFiles = emptyList(); attachmentError = null
+            images = emptyList(); pendingFiles = emptyList(); attachmentError = null
             threadId = null
             saved["threadId"] = null
             session = null
@@ -438,16 +438,18 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
             when {
                 mime in setOf("image/png", "image/jpeg", "image/webp") && images.size < 4 ->
                     images = images + PendingImage(uri, name, mime!!)
-                TransferPolicy.acceptsText(name, mime) && textFiles.size < 2 ->
-                    textFiles = textFiles + PendingText(uri, name, mime!!)
+                TransferPolicy.acceptsZip(name, mime) ->
+                    pendingFiles = pendingFiles + PendingFile(uri, name, TransferPolicy.ZIP)
+                TransferPolicy.acceptsText(name, mime) ->
+                    pendingFiles = pendingFiles + PendingFile(uri, name, mime!!)
                 else -> rejected = true
             }
         }
-        attachmentError = if (rejected) "Erlaubt: bis zu vier Bilder und zwei .txt/.md/.html/.htm-Dateien." else null
+        attachmentError = if (rejected) "Erlaubt: bis zu vier Bilder, ZIP, TXT, Markdown und HTML." else null
     }
 
     fun removeImage(uri: Uri) { if (!sending) images = images.filterNot { it.uri == uri } }
-    fun removeText(uri: Uri) { if (!sending) textFiles = textFiles.filterNot { it.uri == uri } }
+    fun removeFile(uri: Uri) { if (!sending) pendingFiles = pendingFiles.filterNot { it.uri == uri } }
 
     private fun readLimited(uri: Uri, limit: Int): ByteArray {
         val stream = getApplication<Application>().contentResolver.openInputStream(uri)
@@ -471,13 +473,37 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
         return UploadImage(image.name, image.mimeType, bytes)
     }
 
-    private fun readText(file: PendingText): UploadText {
-        val bytes = readLimited(file.uri, 64 * 1024)
+    private fun readFiles(files: List<PendingFile>, imageBytes: Int): List<UploadFile> {
+        var remaining = TransferPolicy.MAX_BODY - imageBytes
+        var textRemaining = TransferPolicy.MAX_TEXT_TOTAL
+        return files.map { file ->
+            val zip = file.mimeType == TransferPolicy.ZIP
+            val limit = if (zip) TransferPolicy.MAX_ZIP else minOf(TransferPolicy.MAX_TEXT, textRemaining)
+            val bytes = try {
+                readLimited(file.uri, minOf(limit, remaining))
+            } catch (error: IllegalArgumentException) {
+                throw IllegalArgumentException(when {
+                    remaining < limit -> "Nachricht mit Anhängen darf höchstens 21 MiB groß sein."
+                    zip -> "ZIP-Dateien dürfen höchstens 20 MiB groß sein."
+                    else -> "Textdateien dürfen je 64 KiB und zusammen 128 KiB groß sein."
+                }, error)
+            }
+            remaining -= bytes.size
+            if (zip) {
+                require(bytes.isNotEmpty()) { "ZIP-Datei ist leer." }
+            } else {
+                textRemaining -= bytes.size
+                validateText(bytes)
+            }
+            UploadFile(file.name, file.mimeType, bytes)
+        }
+    }
+
+    private fun validateText(bytes: ByteArray) {
         if (bytes.isEmpty()) throw IllegalArgumentException("Textdatei ist leer")
         val text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
         if ('\u0000' in text) throw IllegalArgumentException("Textdatei enthält ungültige Zeichen")
-        return UploadText(file.name, file.mimeType, bytes)
     }
 
     fun reviewedUnknown() {
@@ -543,19 +569,19 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
             return
         }
         val selectedImages = images
-        val selectedTexts = textFiles
+        val selectedFiles = pendingFiles
         val model = nextModel
         val effort = nextEffort
         if (sending || uncertain || target.state.value.compaction?.pending == true || target.state.value.interruptTurnId != null ||
             !target.state.value.connected || (target.state.value.timeline.busy && !target.state.value.canMessageDuringInput) ||
-            (message.isBlank() && selectedImages.isEmpty() && selectedTexts.isEmpty())) return
+            (message.isBlank() && selectedImages.isEmpty() && selectedFiles.isEmpty())) return
         sending = true
         sendError = null
         viewModelScope.launch {
             var posting = false
             try {
                 val uploads = withContext(Dispatchers.IO) { selectedImages.map(::readImage) }
-                val files = withContext(Dispatchers.IO) { selectedTexts.map(::readText) }
+                val files = withContext(Dispatchers.IO) { readFiles(selectedFiles, uploads.sumOf { it.bytes.size }) }
                 // Persist before POST. An unacknowledged mutation is never retried automatically.
                 saved["uncertain:$id"] = true
                 posting = true
@@ -563,7 +589,7 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
                 target.acknowledge(turn)
                 saved["uncertain:$id"] = false
                 saved["draft:$id"] = ""
-                if (threadId == id) { draft = ""; images = emptyList(); textFiles = emptyList(); uncertain = false; nextModel = null; nextEffort = null }
+                if (threadId == id) { draft = ""; images = emptyList(); pendingFiles = emptyList(); uncertain = false; nextModel = null; nextEffort = null }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (threadId == id) {
@@ -574,9 +600,10 @@ class PadViewModel(application: Application, private val saved: SavedStateHandle
                     } else if (posting && failure is ApiException && failure.status in setOf(400, 413, 415)) {
                         saved["uncertain:$id"] = false
                         if (failure.code == "message_too_long") sendError = TransferPolicy.MESSAGE_LIMIT_ERROR
-                        else attachmentError = "Datei abgelehnt (HTTP ${failure.status}). Erlaubt: PNG/JPEG/WebP und UTF-8 .txt/.md/.html/.htm; Größe prüfen."
+                        else if (failure.status == 413) attachmentError = "Maximal 20 MiB je ZIP und 21 MiB für die gesamte Nachricht."
+                        else attachmentError = "Datei abgelehnt (HTTP ${failure.status}). Erlaubt: ZIP, PNG/JPEG/WebP und UTF-8-Text (TXT, MD, HTML). Bitte Format und Größe prüfen."
                     } else if (posting) { uncertain = true; sendError = "Ausgang unbekannt: ${connectionError(failure)}" }
-                    else attachmentError = failure.message ?: "Bild konnte nicht gelesen werden."
+                    else attachmentError = failure.message ?: "Datei konnte nicht gelesen werden."
                 }
             } finally { sending = false }
             // A read failure after a confirmed POST never changes the mutation's known outcome.

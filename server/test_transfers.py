@@ -1,4 +1,6 @@
 """Prompt and text-file transfer regressions against the production HTTP handler."""
+import io
+import zipfile
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -82,6 +84,49 @@ class TransferTest(unittest.TestCase):
                     headers, body = self.multipart('', name, mime, data)
                     self.assertIn(self.request('/threads/fixture-thread-1/turns', 'POST', headers, body)[0], (400, 415))
                     self.assertEqual(count, len(captured))
+
+    def test_zip_and_multiple_text_files(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("../never-extract.txt", b"\x00\xff")
+        data = buf.getvalue()
+        original = server.APP.call
+        inputs = []
+        def rpc(method, params, **kwargs):
+            if method == "turn/start":
+                inputs.append(params["input"])
+                return {"turn": {"id": "u", "status": "inProgress", "items": []}}
+            return original(method, params, **kwargs)
+
+        def post(files):
+            parts = [self.multipart("", *file) for file in files]
+            headers = parts[0][0]
+            marker = b"--transfer-fixture--\r\n"
+            body = parts[0][1][:-len(marker)]
+            for _, part in parts[1:]:
+                body += part[part.index(b"--transfer-fixture", 3):-len(marker)]
+            return self.request("/threads/fixture-thread-1/turns", "POST", headers, body + marker)[0]
+
+        archive = ("../Projekt.ZIP", "application/zip", data)
+        texts = [(f"{i}.txt", "text/plain", b"x" * 32768) for i in range(4)]
+        with patch.object(server.APP, "call", side_effect=rpc):
+            self.assertEqual(202, post([archive]))
+            self.assertEqual(202, post(texts + [archive]))
+            self.assertEqual(4, sum(x["text"].startswith("Dateianhang:") for x in inputs[-1]))
+            reference = inputs[-1][4]["text"]
+            self.assertTrue(reference.startswith("ZIP-Anhang: Projekt.ZIP\n"))
+            path = Path(reference.split("Lokaler Pfad: ")[1])
+            self.assertEqual(server.UPLOAD_ROOT, path.parent)
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+            self.assertEqual(data, path.read_bytes())
+            self.assertFalse((server.ROOT / "never-extract.txt").exists())
+            self.assertEqual(400, post(texts + [("x.md", "text/plain", b"x")]))
+            for invalid in [("x.zip", "text/plain", data), ("x.txt", "application/zip", data),
+                            ("x.zip", "application/zip", b"PK\x03\x04broken")]:
+                self.assertEqual(415, post([invalid]))
+            with patch.object(server, "MAX_ZIP", len(data) - 1):
+                self.assertEqual(413, post([archive]))
+            self.assertEqual(2, len(inputs))
 
     def test_html_download_preserves_bytes_names_and_workspace_boundaries(self):
         current = server.APP.threads['fixture-thread-1']

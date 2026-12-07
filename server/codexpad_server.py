@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Authenticated, loopback-only single-user CodexPad API. Standard library only."""
 
+import io
+import zipfile
 import itertools
 import copy
 import stat
@@ -32,6 +34,8 @@ PORT = int(os.environ.get("CODEXPAD_PORT", "8765"))
 UPLOAD_ROOT = Path(os.environ.get("CODEXPAD_UPLOAD_ROOT", "~/uploads")).expanduser()
 MAX_IMAGE = 5 * 1024 * 1024
 MAX_BODY = 21 * 1024 * 1024
+MAX_ZIP = 20 * 1024 * 1024
+MAX_TEXT_TOTAL = 128 * 1024
 MAX_TEXT_FILE = 64 * 1024
 MAX_MESSAGE = 12_000
 MESSAGE_LIMIT_ERROR = "Message exceeds 12000 characters"
@@ -522,15 +526,16 @@ def image_type(data):
     raise ApiError(415, "Only PNG, JPEG and WebP images are supported")
 
 
-def save_images(images):
+def save_uploads(uploads):
     UPLOAD_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     paths = []
     try:
-        for data, suffix in images:
-            with tempfile.NamedTemporaryFile(prefix="image-", suffix=suffix, dir=UPLOAD_ROOT,
+        for data, suffix in uploads:
+            with tempfile.NamedTemporaryFile(prefix="archive-" if suffix == ".zip" else "image-",
+                                             suffix=suffix, dir=UPLOAD_ROOT,
                                              delete=False) as output:
-                output.write(data)
                 paths.append(output.name)
+                output.write(data)
         return paths
     except Exception:
         for path in paths:
@@ -730,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
         if not content_type or content_type.startswith("application/json"):
             # JSON may escape every Unicode code point as two \uXXXX sequences.
-            return self.read_json(max_bytes=160 * 1024), [], []
+            return self.read_json(max_bytes=160 * 1024), [], [], []
         if not content_type.startswith("multipart/form-data;"):
             raise ApiError(415, "Expected JSON or multipart/form-data")
         try:
@@ -747,12 +752,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "Invalid multipart body") from None
         if not envelope.is_multipart() or envelope.defects:
             raise ApiError(400, "Invalid multipart body")
-        fields, images, text_files = {}, [], []
+        fields, images, text_files, archives = {}, [], [], []
+        text_bytes = 0
         for part in envelope.iter_parts():
             if part.get_content_disposition() != "form-data" or part.defects:
                 raise ApiError(400, "Invalid multipart part")
             name = part.get_param("name", header="content-disposition")
             data = part.get_payload(decode=True)
+            if data is None:
+                raise ApiError(400, "Invalid multipart payload")
             if name == "message" and name not in fields:
                 if len(data) > MAX_MESSAGE * 4:
                     raise ApiError(400, MESSAGE_LIMIT_ERROR)
@@ -772,12 +780,28 @@ class Handler(BaseHTTPRequestHandler):
                 if part.get_content_type() != detected:
                     raise ApiError(415, "Image MIME type does not match content")
                 images.append((data, suffix))
-            elif name == "file" and len(text_files) < 2 and 0 < len(data) <= MAX_TEXT_FILE:
+            elif name == "file" and data:
                 raw_name = part.get_filename() or ""
                 filename = Path(raw_name.replace("\\", "/")).name
-                if (Path(filename).suffix.lower() in TEXT_TYPES and
-                        len(filename) <= 100 and not any(ord(char) < 32 for char in filename) and
-                        part.get_content_type() in TEXT_MIMES):
+                if len(filename) > 100 or any(ord(char) < 32 for char in filename):
+                    raise ApiError(415, "Invalid filename")
+                suffix = Path(filename).suffix.lower()
+                if suffix == ".zip" and part.get_content_type() in ("application/zip", "application/x-zip-compressed"):
+                    if len(data) > MAX_ZIP:
+                        raise ApiError(413, "ZIP exceeds 20 MiB")
+                    # Validate the directory only. Never extract or execute entries here.
+                    if not data.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+                        raise ApiError(415, "Invalid ZIP signature")
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(data)):
+                            pass
+                    except (zipfile.BadZipFile, ValueError, NotImplementedError, OSError):
+                        raise ApiError(415, "Invalid ZIP directory") from None
+                    archives.append((filename, data))
+                elif suffix in TEXT_TYPES and part.get_content_type() in TEXT_MIMES:
+                    text_bytes += len(data)
+                    if len(data) > MAX_TEXT_FILE or text_bytes > MAX_TEXT_TOTAL:
+                        raise ApiError(400, "Text files exceed 64 KiB each or 128 KiB total")
                     try:
                         content = data.decode("utf-8")
                     except UnicodeDecodeError:
@@ -786,10 +810,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(415, "Invalid text file")
                     text_files.append((filename, content))
                 else:
-                    raise ApiError(415, "Only UTF-8 .txt, .md, .html and .htm files are supported")
+                    raise ApiError(415, "Expected a ZIP or UTF-8 text attachment")
             else:
                 raise ApiError(400, "Unsupported or oversized multipart part")
-        return fields, images, text_files
+        return fields, images, text_files, archives
 
     def route(self, method):
         parts = [unquote(x) for x in urlsplit(self.path).path.split("/") if x]
@@ -936,11 +960,11 @@ class Handler(BaseHTTPRequestHandler):
                 return 202, {}
             if len(parts) == 3 and parts[2] == "turns" and method == "POST":
                 current = thread(thread_id)
-                payload, images, text_files = self.read_turn()
+                payload, images, text_files, archives = self.read_turn()
                 message = payload.get("message")
                 if isinstance(message, str) and len(message) > MAX_MESSAGE:
                     raise ApiError(400, MESSAGE_LIMIT_ERROR)
-                if not isinstance(message, str) or (not message.strip() and not images and not text_files):
+                if not isinstance(message, str) or (not message.strip() and not images and not text_files and not archives):
                     raise ApiError(400, "message or attachment required")
                 overrides = turn_overrides(payload, current)
                 # Resume is idempotent for a persisted thread; a new turn is not.
@@ -949,11 +973,14 @@ class Handler(BaseHTTPRequestHandler):
                 except ApiError:
                     if thread_id not in APP.fresh:
                         raise
-                paths = save_images(images) if images else []
+                uploads = images + [(data, ".zip") for _, data in archives]
+                paths = save_uploads(uploads) if uploads else []
                 inputs = ([{"type": "text", "text": message}] if message.strip() else []) + [
                     {"type": "text", "text": f"Dateianhang: {name}\n-----\n{content}\n-----"}
                     for name, content in text_files] + [
-                    {"type": "localImage", "path": path} for path in paths]
+                    {"type": "localImage", "path": path} for path in paths[:len(images)]] + [
+                    {"type": "text", "text": f"ZIP-Anhang: {name}\nLokaler Pfad: {path}"}
+                    for (name, _), path in zip(archives, paths[len(images):])]
                 inputs.append({"type": "text", "text": result_instruction(thread_id, secrets.token_hex(16))})
                 result = APP.call("turn/start", {"threadId": thread_id,
                                                   "approvalPolicy": "never",

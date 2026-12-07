@@ -1,4 +1,4 @@
-# CodexPad Android 0.2.0
+# CodexPad Android 0.3.0
 
 Host-Einrichtung und praktisch bestätigter Pi-Betrieb: [HOST_SETUP](../HOST_SETUP.md#10-netzwerk-und-android-verbindung).
 Stand 3. Oktober 2026: Direktes privates LAN-HTTP ist mit ausdrücklicher,
@@ -27,7 +27,7 @@ Gepinnt: AGP 9.3.3, Gradle 9.5.0, AGPs eingebautes Kotlin 2.2.10 samt Compose-Co
 `v0.1.0` wurde als Debug-/Test-APK veröffentlicht. Seit `v0.1.1` verwenden Releases
 den nicht debuggable Release-Build und das vorhandene lokale Android-Testzertifikat
 für datenbewahrende Updates der bisherigen Installation.
-Die aktuelle Version ist `0.2.0` mit `versionCode` 3; Release-Asset: `CodexPad-0.2.0.apk`.
+Die Release-APK `CodexPad-0.3.0.apk` hat die Version `0.3.0` und `versionCode` 4.
 
 ```sh
 android/build-local.sh :app:assembleRelease :app:lintRelease -Pcodexpad.testSignedRelease=true
@@ -273,6 +273,21 @@ Codex-Komprimierung und die bestehenden History-/Lifecycle-Abgleiche bleiben erh
 [Quellen, Codex-Formel und API-Grenzen](../docs/research/codex-statusline.md).
 
 [Prüfnachweis und Grenzen dieses Slices](../docs/verification-model-context.md).
+
+## Anhänge und Kopieren
+
+Über „+“ lassen sich ZIP-Archive (je 20 MiB), UTF-8-Textdateien (TXT, MD, HTML,
+HTM, je 64 KiB, zusammen 128 KiB) und bis zu vier Bilder (je 5 MiB) auswählen.
+Für Textdateien und ZIPs gibt es keine feste Stückzahl. Die gesamte Anfrage
+einschließlich Nachricht und Multipart-Daten darf 21 MiB nicht überschreiten.
+ZIPs erfordern den aktualisierten Serveradapter.
+
+„Kopieren“ übernimmt den gesamten Text eines abgeschlossenen Codex-Blocks
+einschließlich Markdown und Zeilenumbrüchen. Einzelne Passagen bleiben markierbar.
+
+Der optionale `TransferTabletTestRunner` startet im Workspace `testprojekt` einen
+echten Chat mit drei Texten und einem ZIP. Er verwendet den Rückgabepunkt der
+Android-Dateiauswahl und überschreibt beim Prüfen die Zwischenablage.
 
 ## Ergebnisdateien
 
